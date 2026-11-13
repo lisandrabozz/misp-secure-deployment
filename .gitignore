@@ -1,0 +1,18 @@
+# Arquivos temporários do Python
+__pycache__/
+*.pyc
+.venv/
+
+# Configurações locais e credenciais
+.env
+.env.*
+*.pem
+*.key
+*.ovpn
+
+# Relatórios e dados coletados
+reports/
+*.log
+
+# Configurações do editor
+.vscode/
