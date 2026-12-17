@@ -1,3 +1,4 @@
+import subprocess
 import unittest
 from unittest.mock import patch, MagicMock
 
@@ -34,6 +35,24 @@ class TestColetaUFW(unittest.TestCase):
         argumentos = mock_run.call_args.args[0]
         self.assertEqual(argumentos, ["sudo", "-n", "ufw", "status", "verbose"])
         self.assertEqual(resultado["resultado"], "ATENCAO")
+
+    @patch("main.subprocess.run")
+    def test_comando_nao_encontrado(self, mock_run):
+        # Simula: sudo não existe no sistema
+        mock_run.side_effect = FileNotFoundError()
+
+        resultado = coletar_ufw()
+
+        self.assertEqual(resultado["resultado"], "NAO_AVALIADO")
+
+    @patch("main.subprocess.run")
+    def test_tempo_limite_excedido(self, mock_run):
+        # Simula: o comando travou e passou de 10 segundos
+        mock_run.side_effect = subprocess.TimeoutExpired(cmd="ufw", timeout=10)
+
+        resultado = coletar_ufw()
+
+        self.assertEqual(resultado["resultado"], "NAO_AVALIADO")
 
 
 if __name__ == "__main__":
