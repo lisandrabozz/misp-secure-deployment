@@ -5,7 +5,13 @@ import sys
 from audit.resultado import criar_resultado
 
 ACOES_CONHECIDAS = {"ALLOW", "DENY", "REJECT", "LIMIT"}
+PERFIS_CONHECIDOS = {"OpenSSH": "22"}
+CONTROLES_DE_REGRAS = ("SEC-002", "SEC-003", "SEC-004")
 
+
+# ---------------------------------------------------------------
+# 1. EXTRAÇÃO: transforma o texto do UFW em dados organizados
+# ---------------------------------------------------------------
 
 def extrair_regras(saida):
     """Transforma a tabela de regras do 'ufw status verbose' em dados organizados."""
@@ -16,17 +22,17 @@ def extrair_regras(saida):
     for linha in saida.splitlines():
         linha = linha.strip()
 
-        # 1. Pula tudo até a linha de tracinhos "--  ------  ----"
+        # Pula tudo até a linha de tracinhos "--  ------  ----"
         if not dentro_da_tabela:
             if linha.startswith("--"):
                 dentro_da_tabela = True
             continue
 
-        # 2. Ignora linhas vazias
+        # Ignora linhas vazias
         if not linha:
             continue
 
-        # 3. Separa as colunas (2 ou mais espaços)
+        # Separa as colunas (2 ou mais espaços)
         colunas = re.split(r"\s{2,}", linha)
         if len(colunas) < 3:
             nao_interpretadas.append(linha)
@@ -34,7 +40,7 @@ def extrair_regras(saida):
 
         destino, acao_direcao, origem = colunas[0], colunas[1], colunas[2]
 
-        # 4. "LIMIT IN" → acao="LIMIT", direcao="IN"
+        # "LIMIT IN" → acao="LIMIT", direcao="IN"
         partes = acao_direcao.split()
         acao = partes[0].upper()
         direcao = partes[1].upper() if len(partes) > 1 else "IN"
@@ -43,7 +49,7 @@ def extrair_regras(saida):
             nao_interpretadas.append(linha)
             continue
 
-        # 5. Marca e remove o "(v6)"
+        # Marca e remove o "(v6)"
         ipv6 = destino.endswith("(v6)")
 
         regras.append({
@@ -55,8 +61,6 @@ def extrair_regras(saida):
         })
 
     return {"regras": regras, "nao_interpretadas": nao_interpretadas}
-
-PERFIS_CONHECIDOS = {"OpenSSH": "22"}
 
 
 def regra_cobre_porta(destino, porta):
@@ -88,6 +92,63 @@ def regra_cobre_porta(destino, porta):
 def descrever_regra(regra):
     """Texto curto de uma regra, para usar como evidência."""
     return f"{regra['destino']} {regra['acao']} {regra['direcao']} de {regra['origem']}"
+
+
+# ---------------------------------------------------------------
+# 2. CONTROLES: cada função avalia um controle de segurança
+# ---------------------------------------------------------------
+
+def auditar_ufw(saida):
+    """SEC-001 (status) e SEC-002 (política padrão de entrada)."""
+    # Identifica se o UFW está ativo ou inativo.
+    status = re.search(
+        r"^Status:\s*(active|inactive)\s*$",
+        saida,
+        re.MULTILINE | re.IGNORECASE
+    )
+
+    if not status:
+        return criar_resultado(
+            "SEC-001", "NAO_AVALIADO",
+            motivo="Não foi possível identificar o estado do UFW.",
+            evidencia="Linha 'Status:' não encontrada na saída.",
+        )
+
+    if status.group(1).lower() == "inactive":
+        return criar_resultado(
+            "SEC-001", "ATENCAO",
+            motivo="UFW está inativo. Verificar outros controles de firewall.",
+            evidencia="Status: inactive",
+        )
+
+    # Procura a política padrão de entrada.
+    politica = re.search(
+        r"^Default:\s*(allow|deny|reject)\s*\(incoming\)",
+        saida,
+        re.MULTILINE | re.IGNORECASE
+    )
+
+    if not politica:
+        return criar_resultado(
+            "SEC-002", "NAO_AVALIADO",
+            motivo="Não foi possível identificar a política de entrada.",
+            evidencia="Linha 'Default: ... (incoming)' não encontrada na saída.",
+        )
+
+    entrada = politica.group(1).lower()
+
+    if entrada == "allow":
+        return criar_resultado(
+            "SEC-002", "ATENCAO",
+            motivo="Política padrão permite conexões de entrada.",
+            evidencia=f"Política padrão de entrada: {entrada}",
+        )
+
+    return criar_resultado(
+        "SEC-002", "PASSOU",
+        motivo="Política padrão de entrada é restritiva.",
+        evidencia=f"Política padrão de entrada: {entrada}",
+    )
 
 
 def avaliar_protecao_ssh(regras, porta_ssh="2222"):
@@ -143,60 +204,43 @@ def avaliar_entrada_aberta(regras):
         evidencia="; ".join(descrever_regra(regra) for regra in abertas),
     )
 
-def auditar_ufw(saida):
-    # Identifica se o UFW está ativo ou inativo.
-    status = re.search(
-        r"^Status:\s*(active|inactive)\s*$",
-        saida,
-        re.MULTILINE | re.IGNORECASE
-    )
 
-    if not status:
-        return criar_resultado(
-            "SEC-001", "NAO_AVALIADO",
-            motivo="Não foi possível identificar o estado do UFW.",
-            evidencia="Linha 'Status:' não encontrada na saída.",
-        )
+# ---------------------------------------------------------------
+# 3. ORQUESTRAÇÃO: junta todos os controles do UFW
+# ---------------------------------------------------------------
 
-    if status.group(1).lower() == "inactive":
-        return criar_resultado(
-            "SEC-001", "ATENCAO",
-            motivo="UFW está inativo. Verificar outros controles de firewall.",
-            evidencia="Status: inactive",
-        )
+def auditar_ufw_completo(saida, porta_ssh="2222"):
+    """Executa todos os controles do UFW e devolve sempre 4 resultados."""
+    basico = auditar_ufw(saida)
 
-    # Procura a política padrão de entrada.
-    politica = re.search(
-        r"^Default:\s*(allow|deny|reject)\s*\(incoming\)",
-        saida,
-        re.MULTILINE | re.IGNORECASE
-    )
+    # Caso 1: UFW inativo ou estado desconhecido → regras não estão valendo
+    if basico["controle"] == "SEC-001":
+        if basico["resultado"] == "ATENCAO":
+            motivo = "UFW inativo: as regras não estão em vigor."
+        else:
+            motivo = "Estado do UFW desconhecido: regras não avaliadas."
 
-    if not politica:
-        return criar_resultado(
-            "SEC-002", "NAO_AVALIADO",
-            motivo="Não foi possível identificar a política de entrada.",
-            evidencia="Linha 'Default: ... (incoming)' não encontrada na saída.",
-        )
+        nao_avaliados = [
+            criar_resultado(controle, "NAO_AVALIADO",
+                            motivo=motivo, evidencia=basico["evidencia"])
+            for controle in CONTROLES_DE_REGRAS
+        ]
+        return [basico] + nao_avaliados
 
-    entrada = politica.group(1).lower()
+    # Caso 2: UFW ativo → avalia política e regras
+    regras = extrair_regras(saida)["regras"]
 
-    if entrada == "allow":
-        return criar_resultado(
-            "SEC-002", "ATENCAO",
-            motivo="Política padrão permite conexões de entrada.",
-            evidencia=f"Política padrão de entrada: {entrada}",
-        )
-
-    return criar_resultado(
-        "SEC-002", "PASSOU",
-        motivo="Política padrão de entrada é restritiva.",
-        evidencia=f"Política padrão de entrada: {entrada}",
-    )
+    return [
+        criar_resultado("SEC-001", "PASSOU",
+                        motivo="UFW está ativo.", evidencia="Status: active"),
+        basico,                                     # SEC-002 (política padrão)
+        avaliar_protecao_ssh(regras, porta_ssh),    # SEC-003
+        avaliar_entrada_aberta(regras),             # SEC-004
+    ]
 
 
 if __name__ == "__main__":
     entrada = sys.stdin.read()
-    resultado = auditar_ufw(entrada)
+    resultados = auditar_ufw_completo(entrada)
 
-    print(json.dumps(resultado, indent=4, ensure_ascii=False))
+    print(json.dumps(resultados, indent=4, ensure_ascii=False))
