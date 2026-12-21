@@ -19,6 +19,8 @@ class TestColetaUFW(unittest.TestCase):
         resultado = coletar_ufw()
 
         self.assertEqual(resultado["resultado"], "NAO_AVALIADO")
+        self.assertIn("senha", resultado["motivo"])
+        self.assertIn("interactive authentication is required", resultado["evidencia"])
 
     @patch("main.subprocess.run")
     def test_ufw_ativo_com_permissao(self, mock_run):

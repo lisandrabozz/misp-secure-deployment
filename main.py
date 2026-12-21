@@ -24,8 +24,18 @@ def coletar_ufw():
                 "motivo": "Tempo limite excedido."}
 
     if processo.returncode != 0:
-        return {"resultado": "NAO_AVALIADO",
-                "motivo": "Não foi possível consultar o UFW."}
+        erro = processo.stderr.strip()
+
+        if "password is required" in erro or "interactive authentication" in erro:
+            motivo = "O sudo exige senha para consultar o UFW."
+        else:
+            motivo = "Não foi possível consultar o UFW."
+
+        return {
+            "resultado": "NAO_AVALIADO",
+            "motivo": motivo,
+            "evidencia": erro[:200],
+        }
 
     return auditar_ufw(processo.stdout)
 
