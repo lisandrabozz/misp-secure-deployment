@@ -63,6 +63,18 @@ def extrair_regras(saida):
     return {"regras": regras, "nao_interpretadas": nao_interpretadas}
 
 
+def identificar_politica_entrada(saida):
+    """Devolve 'allow', 'deny' ou 'reject', ou None se não encontrar."""
+    politica = re.search(
+        r"^Default:\s*(allow|deny|reject)\s*\(incoming\)",
+        saida,
+        re.MULTILINE | re.IGNORECASE
+    )
+    if not politica:
+        return None
+    return politica.group(1).lower()
+
+
 def regra_cobre_porta(destino, porta):
     """Diz se o destino de uma regra inclui a porta TCP informada."""
     alvo = destino.split(" on ")[0]        # remove " on eth0", se houver
@@ -121,21 +133,14 @@ def auditar_ufw(saida):
             evidencia="Status: inactive",
         )
 
-    # Procura a política padrão de entrada.
-    politica = re.search(
-        r"^Default:\s*(allow|deny|reject)\s*\(incoming\)",
-        saida,
-        re.MULTILINE | re.IGNORECASE
-    )
+    entrada = identificar_politica_entrada(saida)
 
-    if not politica:
+    if entrada is None:
         return criar_resultado(
             "SEC-002", "NAO_AVALIADO",
             motivo="Não foi possível identificar a política de entrada.",
             evidencia="Linha 'Default: ... (incoming)' não encontrada na saída.",
         )
-
-    entrada = politica.group(1).lower()
 
     if entrada == "allow":
         return criar_resultado(
@@ -182,14 +187,25 @@ def avaliar_protecao_ssh(regras, porta_ssh="2222"):
     )
 
 
-def avaliar_entrada_aberta(regras):
-    """SEC-004: lista regras que liberam entrada para qualquer origem."""
+def avaliar_entrada_aberta(regras, politica_entrada=None):
+    """SEC-004: verifica se há entradas liberadas para qualquer origem."""
     abertas = [
         regra for regra in regras
         if regra["acao"] == "ALLOW"
         and regra["direcao"] == "IN"
         and regra["origem"] == "Anywhere"
     ]
+
+    # Com política "allow", TODA porta sem regra já está aberta.
+    if politica_entrada == "allow":
+        evidencia = "Política padrão de entrada: allow"
+        if abertas:
+            evidencia += "; " + "; ".join(descrever_regra(regra) for regra in abertas)
+        return criar_resultado(
+            "SEC-004", "ATENCAO",
+            motivo="A política padrão já libera todas as entradas sem regra específica.",
+            evidencia=evidencia,
+        )
 
     if not abertas:
         return criar_resultado(
@@ -235,7 +251,7 @@ def auditar_ufw_completo(saida, porta_ssh="2222"):
                         motivo="UFW está ativo.", evidencia="Status: active"),
         basico,                                     # SEC-002 (política padrão)
         avaliar_protecao_ssh(regras, porta_ssh),    # SEC-003
-        avaliar_entrada_aberta(regras),             # SEC-004
+        avaliar_entrada_aberta(regras, identificar_politica_entrada(saida)),  # SEC-004
     ]
 
 

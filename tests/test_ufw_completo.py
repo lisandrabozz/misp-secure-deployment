@@ -26,7 +26,7 @@ class TestAuditoriaCompleta(unittest.TestCase):
     def test_cenario_da_vm(self):
         resultados = auditar_ufw_completo(SAIDA_VM_FICTICIA)
         situacoes = [r["resultado"] for r in resultados]
-        self.assertEqual(situacoes, ["PASSOU", "ATENCAO", "PASSOU", "PASSOU"])
+        self.assertEqual(situacoes, ["PASSOU", "ATENCAO", "PASSOU", "ATENCAO"])
 
     def test_ufw_inativo_nao_avalia_regras(self):
         resultados = auditar_ufw_completo("Status: inactive\n")

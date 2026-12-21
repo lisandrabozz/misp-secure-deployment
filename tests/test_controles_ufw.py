@@ -65,7 +65,14 @@ class TestEntradaAberta(unittest.TestCase):
     def test_deny_nao_conta(self):
         resultado = avaliar_entrada_aberta([regra("23/tcp", "DENY")])
         self.assertEqual(resultado["resultado"], "PASSOU")
+    def test_politica_allow_torna_atencao(self):
+        resultado = avaliar_entrada_aberta([regra("2222/tcp", "LIMIT")], politica_entrada="allow")
+        self.assertEqual(resultado["resultado"], "ATENCAO")
+        self.assertIn("política padrão", resultado["motivo"].lower())
 
+    def test_politica_deny_sem_regras_abertas_passa(self):
+        resultado = avaliar_entrada_aberta([regra("2222/tcp", "LIMIT")], politica_entrada="deny")
+        self.assertEqual(resultado["resultado"], "PASSOU")
 
 if __name__ == "__main__":
     unittest.main()
