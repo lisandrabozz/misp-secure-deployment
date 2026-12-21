@@ -56,6 +56,93 @@ def extrair_regras(saida):
 
     return {"regras": regras, "nao_interpretadas": nao_interpretadas}
 
+PERFIS_CONHECIDOS = {"OpenSSH": "22"}
+
+
+def regra_cobre_porta(destino, porta):
+    """Diz se o destino de uma regra inclui a porta TCP informada."""
+    alvo = destino.split(" on ")[0]        # remove " on eth0", se houver
+
+    if alvo == "Anywhere":                 # regra vale para todas as portas
+        return True
+
+    if alvo in PERFIS_CONHECIDOS:          # perfis de aplicação, como OpenSSH
+        return PERFIS_CONHECIDOS[alvo] == porta
+
+    portas, _, protocolo = alvo.partition("/")
+    if protocolo and protocolo != "tcp":   # ex.: 2222/udp não serve para SSH
+        return False
+
+    for item in portas.split(","):         # ex.: "80,443" → ["80", "443"]
+        if ":" in item:                    # faixa, ex.: "6000:6007"
+            inicio, fim = item.split(":", 1)
+            if inicio.isdigit() and fim.isdigit() and porta.isdigit():
+                if int(inicio) <= int(porta) <= int(fim):
+                    return True
+        elif item == porta:
+            return True
+
+    return False
+
+
+def descrever_regra(regra):
+    """Texto curto de uma regra, para usar como evidência."""
+    return f"{regra['destino']} {regra['acao']} {regra['direcao']} de {regra['origem']}"
+
+
+def avaliar_protecao_ssh(regras, porta_ssh="2222"):
+    """SEC-003: verifica se a porta do SSH tem proteção no firewall."""
+    regras_ssh = [
+        regra for regra in regras
+        if regra["direcao"] == "IN" and regra_cobre_porta(regra["destino"], porta_ssh)
+    ]
+
+    if not regras_ssh:
+        return criar_resultado(
+            "SEC-003", "ATENCAO",
+            motivo=f"Nenhuma regra do UFW para a porta SSH {porta_ssh}/tcp.",
+            evidencia="Acesso depende apenas da política padrão.",
+        )
+
+    evidencia = "; ".join(descrever_regra(regra) for regra in regras_ssh)
+
+    for regra in regras_ssh:
+        if regra["acao"] == "ALLOW" and regra["origem"] == "Anywhere":
+            return criar_resultado(
+                "SEC-003", "ATENCAO",
+                motivo="SSH liberado para qualquer origem sem limitação de tentativas.",
+                evidencia=evidencia,
+            )
+
+    return criar_resultado(
+        "SEC-003", "PASSOU",
+        motivo="SSH protegido por limitação de tentativas ou origem restrita.",
+        evidencia=evidencia,
+    )
+
+
+def avaliar_entrada_aberta(regras):
+    """SEC-004: lista regras que liberam entrada para qualquer origem."""
+    abertas = [
+        regra for regra in regras
+        if regra["acao"] == "ALLOW"
+        and regra["direcao"] == "IN"
+        and regra["origem"] == "Anywhere"
+    ]
+
+    if not abertas:
+        return criar_resultado(
+            "SEC-004", "PASSOU",
+            motivo="Nenhuma regra libera entrada para qualquer origem.",
+            evidencia="Nenhuma regra ALLOW IN de Anywhere.",
+        )
+
+    return criar_resultado(
+        "SEC-004", "ATENCAO",
+        motivo="Há portas liberadas para qualquer origem.",
+        evidencia="; ".join(descrever_regra(regra) for regra in abertas),
+    )
+
 def auditar_ufw(saida):
     # Identifica se o UFW está ativo ou inativo.
     status = re.search(
