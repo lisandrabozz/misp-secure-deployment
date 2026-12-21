@@ -2,6 +2,8 @@ import json
 import re
 import sys
 
+from audit.resultado import criar_resultado
+
 
 def auditar_ufw(saida):
     # Identifica se o UFW está ativo ou inativo.
@@ -12,18 +14,18 @@ def auditar_ufw(saida):
     )
 
     if not status:
-        return {
-            "controle": "SEC-001",
-            "resultado": "NAO_AVALIADO",
-            "motivo": "Não foi possível identificar o estado do UFW."
-        }
+        return criar_resultado(
+            "SEC-001", "NAO_AVALIADO",
+            motivo="Não foi possível identificar o estado do UFW.",
+            evidencia="Linha 'Status:' não encontrada na saída.",
+        )
 
     if status.group(1).lower() == "inactive":
-        return {
-            "controle": "SEC-001",
-            "resultado": "ATENCAO",
-            "motivo": "UFW está inativo. Verificar outros controles de firewall."
-        }
+        return criar_resultado(
+            "SEC-001", "ATENCAO",
+            motivo="UFW está inativo. Verificar outros controles de firewall.",
+            evidencia="Status: inactive",
+        )
 
     # Procura a política padrão de entrada.
     politica = re.search(
@@ -33,24 +35,26 @@ def auditar_ufw(saida):
     )
 
     if not politica:
-        return {
-            "controle": "SEC-002",
-            "resultado": "NAO_AVALIADO",
-            "motivo": "Não foi possível identificar a política de entrada."
-        }
+        return criar_resultado(
+            "SEC-002", "NAO_AVALIADO",
+            motivo="Não foi possível identificar a política de entrada.",
+            evidencia="Linha 'Default: ... (incoming)' não encontrada na saída.",
+        )
 
     entrada = politica.group(1).lower()
 
-    return {
-        "controle": "SEC-002",
-        "resultado": "ATENCAO" if entrada == "allow" else "PASSOU",
-        "evidencia": f"Política padrão de entrada: {entrada}",
-        "motivo": (
-            "Política padrão permite conexões de entrada."
-            if entrada == "allow"
-            else "Política padrão de entrada é restritiva."
+    if entrada == "allow":
+        return criar_resultado(
+            "SEC-002", "ATENCAO",
+            motivo="Política padrão permite conexões de entrada.",
+            evidencia=f"Política padrão de entrada: {entrada}",
         )
-    }
+
+    return criar_resultado(
+        "SEC-002", "PASSOU",
+        motivo="Política padrão de entrada é restritiva.",
+        evidencia=f"Política padrão de entrada: {entrada}",
+    )
 
 
 if __name__ == "__main__":
