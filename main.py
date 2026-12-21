@@ -3,13 +3,22 @@ import os
 import subprocess
 
 from audit.resultado import criar_resultado
-from audit.ufw import auditar_ufw
+from audit.ufw import CONTROLES_DE_REGRAS, auditar_ufw_completo
 
 CONTROLE_UFW = "SEC-001"
 
 
-def coletar_ufw():
-    """Executa 'ufw status verbose' e entrega a saída para a análise."""
+# ---------------------------------------------------------------
+# 1. COLETA: só executa o comando e devolve o texto ou o erro
+# ---------------------------------------------------------------
+
+def executar_ufw():
+    """Executa 'ufw status verbose'.
+
+    Devolve uma tupla (saida, erro):
+      - deu certo  → (texto da saída, None)
+      - deu errado → (None, resultado NAO_AVALIADO explicando a causa)
+    """
     try:
         processo = subprocess.run(
             ["sudo", "-n", "ufw", "status", "verbose"],
@@ -20,13 +29,13 @@ def coletar_ufw():
             env={**os.environ, "LC_ALL": "C"},  # saída em inglês
         )
     except FileNotFoundError:
-        return criar_resultado(
+        return None, criar_resultado(
             CONTROLE_UFW, "NAO_AVALIADO",
             motivo="Comando necessário não encontrado.",
             evidencia="O programa 'sudo' não foi encontrado no sistema.",
         )
     except subprocess.TimeoutExpired:
-        return criar_resultado(
+        return None, criar_resultado(
             CONTROLE_UFW, "NAO_AVALIADO",
             motivo="Tempo limite excedido.",
             evidencia="O comando não respondeu em 10 segundos.",
@@ -40,18 +49,38 @@ def coletar_ufw():
         else:
             motivo = "Não foi possível consultar o UFW."
 
-        return criar_resultado(
+        return None, criar_resultado(
             CONTROLE_UFW, "NAO_AVALIADO",
             motivo=motivo,
             evidencia=erro[:200],
         )
 
-    return auditar_ufw(processo.stdout)
+    return processo.stdout, None
+
+
+# ---------------------------------------------------------------
+# 2. ORQUESTRAÇÃO: junta coleta e análise, sempre devolve uma lista
+# ---------------------------------------------------------------
+
+def auditar_firewall(porta_ssh="2222"):
+    """Coleta e analisa o UFW. Devolve SEMPRE uma lista com 4 resultados."""
+    saida, erro = executar_ufw()
+
+    if erro:
+        nao_avaliados = [
+            criar_resultado(controle, "NAO_AVALIADO",
+                            motivo="Coleta do UFW falhou: regras não avaliadas.",
+                            evidencia=erro["motivo"])
+            for controle in CONTROLES_DE_REGRAS
+        ]
+        return [erro] + nao_avaliados
+
+    return auditar_ufw_completo(saida, porta_ssh)
 
 
 def main():
-    resultado = coletar_ufw()
-    print(json.dumps(resultado, indent=4, ensure_ascii=False))
+    resultados = auditar_firewall()
+    print(json.dumps(resultados, indent=4, ensure_ascii=False))
 
 
 if __name__ == "__main__":

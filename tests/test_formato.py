@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch, MagicMock
 
 from audit.ufw import auditar_ufw
-from main import coletar_ufw
+from main import auditar_firewall
 
 # Todo resultado da auditoria deve ter exatamente estes campos
 CAMPOS = {"controle", "resultado", "evidencia", "motivo"}
@@ -33,8 +33,8 @@ class TestFormatoResultado(unittest.TestCase):
         for excecao in excecoes:
             with self.subTest(excecao=type(excecao).__name__):
                 mock_run.side_effect = excecao
-                resultado = coletar_ufw()
-                self.assertEqual(set(resultado.keys()), CAMPOS)
+                for resultado in auditar_firewall():
+                    self.assertEqual(set(resultado.keys()), CAMPOS)
 
     @patch("main.subprocess.run")
     def test_coleta_com_sudo_negado_tem_os_4_campos(self, mock_run):
@@ -43,8 +43,8 @@ class TestFormatoResultado(unittest.TestCase):
             stdout="",
             stderr="sudo: interactive authentication is required",
         )
-        resultado = coletar_ufw()
-        self.assertEqual(set(resultado.keys()), CAMPOS)
+        for resultado in auditar_firewall():
+            self.assertEqual(set(resultado.keys()), CAMPOS)
 
 
 if __name__ == "__main__":
