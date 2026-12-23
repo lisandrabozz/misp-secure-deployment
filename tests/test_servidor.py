@@ -35,7 +35,14 @@ SAIDA_SS = (
 ORDEM = ["SEC-001", "SEC-002", "SEC-003", "SEC-004", "SEC-005",
          "SEC-101", "SEC-102", "SEC-103", "SEC-104", "SEC-105", "SEC-106", "SEC-107",
          "SEC-201", "SEC-202",
-         "SEC-301", "SEC-302", "SEC-303", "SEC-304"]
+         "SEC-301", "SEC-302", "SEC-303", "SEC-304",
+         "SEC-401", "SEC-402", "SEC-403", "SEC-404"]
+
+SAIDA_DF = (
+    "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+    "/dev/mapper/vg-root 36700160 3040870 31457280 9% /\n"
+    "/dev/mapper/vg-var 10276044 434176 9332326 5% /var\n"
+)
 
 SAIDA_APT = (
     "Listing...\n"
@@ -67,6 +74,11 @@ def falso_run(ufw=None, sshd=None, ss=None, apt=None):
             return ufw
         if "sshd" in argumentos:
             return sshd
+        if "df" in argumentos:
+            return processo(SAIDA_DF)
+        if "findmnt" in argumentos:
+            caminho = argumentos[-1]
+            return processo(f"{caminho} ext4 rw,nosuid,nodev,noexec\n")
         if "apt" in argumentos:
             return apt if apt is not None else processo(SAIDA_APT)
         if "ss" in argumentos:
@@ -98,7 +110,8 @@ class TestAuditoriaServidor(unittest.TestCase):
         self.assertEqual(
             [r["resultado"] for r in resultados],
             ["PASSOU", "ATENCAO", "PASSOU", "ATENCAO", "ATENCAO"] + ["PASSOU"] * 7 + ["PASSOU", "ATENCAO"]
-            + ["ATENCAO", "ATENCAO", "PASSOU", "PASSOU"],
+            + ["ATENCAO", "ATENCAO", "PASSOU", "PASSOU"]
+            + ["PASSOU", "ATENCAO", "PASSOU", "PASSOU"],
         )
 
     @patch("main.subprocess.run")
@@ -135,12 +148,13 @@ class TestAuditoriaServidor(unittest.TestCase):
 
         resultados = auditar_servidor()
 
-        self.assertEqual(len(resultados), 18)
+        self.assertEqual(len(resultados), 22)
         coletados = [r for r in resultados if r["controle"] < "SEC-300" and r["controle"] != "SEC-005"]
         self.assertTrue(all(r["resultado"] == "NAO_AVALIADO" for r in coletados))
 
 
 if __name__ == "__main__":
     unittest.main()
+
 
 

@@ -5,6 +5,15 @@ import subprocess
 import time
 from datetime import datetime
 
+from audit.armazenamento import (
+    OPCOES_ESPERADAS,
+    avaliar_espaco_var,
+    avaliar_opcoes_montagem,
+    avaliar_particoes_separadas,
+    avaliar_uso_disco,
+    extrair_df,
+    extrair_findmnt,
+)
 from audit.atualizacoes import (
     avaliar_atualizacao_automatica,
     avaliar_atualizacoes_seguranca,
@@ -187,7 +196,7 @@ def auditar_servidor():
     resultados_firewall = auditar_firewall(porta_ssh)
     resultados_rede = auditar_rede(porta_ssh)
     return (resultados_firewall + auditar_ipv6_ufw() + resultados_ssh
-            + resultados_rede + auditar_atualizacoes())
+            + resultados_rede + auditar_atualizacoes() + auditar_armazenamento())
 
 
 def auditar_atualizacoes():
@@ -209,6 +218,27 @@ def auditar_atualizacoes():
     ]
 
 
+def auditar_armazenamento():
+    """Coleta e analisa disco e montagens (sem sudo). Devolve SEMPRE 4 resultados."""
+    saida_df, _ = executar_com_sudo(["df", "-P", "-k", "-x", "tmpfs", "-x", "devtmpfs"],
+                                    "SEC-401", usar_sudo=False)
+    particoes = extrair_df(saida_df) if saida_df else {}
+
+    montagens = {}
+    for caminho in OPCOES_ESPERADAS:
+        saida, _ = executar_com_sudo(["findmnt", "-no", "TARGET,FSTYPE,OPTIONS", "-T", caminho],
+                                     "SEC-403", usar_sudo=False)
+        if saida:
+            montagens[caminho] = extrair_findmnt(saida.strip())
+
+    return [
+        avaliar_uso_disco(particoes),
+        avaliar_espaco_var(particoes),
+        avaliar_particoes_separadas(montagens),
+        avaliar_opcoes_montagem(montagens),
+    ]
+
+
 def main():
     resultados = auditar_servidor()
     print(json.dumps(resultados, indent=4, ensure_ascii=False))
@@ -216,4 +246,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
