@@ -5,7 +5,7 @@ import subprocess
 from audit.portas import auditar_portas
 from audit.resultado import criar_resultado
 from audit.ssh import auditar_ssh, extrair_config_sshd, valor
-from audit.ufw import CONTROLES_DE_REGRAS, auditar_ufw_completo
+from audit.ufw import CONTROLES_DE_REGRAS, auditar_ufw_completo, avaliar_ipv6_ufw
 
 CONTROLE_UFW = "SEC-001"
 CONTROLE_SSH = "SEC-101"
@@ -77,6 +77,19 @@ def executar_ss():
     return executar_com_sudo(["ss", "-tulnp"], CONTROLE_PORTAS)
 
 
+def ler_arquivo(caminho, controle):
+    """Lê um arquivo de configuração SEM sudo. Devolve (conteudo, erro)."""
+    try:
+        with open(caminho, encoding="utf-8") as arquivo:
+            return arquivo.read(), None
+    except (FileNotFoundError, PermissionError) as excecao:
+        return None, criar_resultado(
+            controle, "NAO_AVALIADO",
+            motivo=f"Não foi possível ler {caminho}.",
+            evidencia=type(excecao).__name__,
+        )
+
+
 def nao_avaliados(controles, erro, modulo):
     """Resultados NAO_AVALIADO para os controles que dependiam de uma coleta que falhou."""
     return [
@@ -99,6 +112,14 @@ def auditar_firewall(porta_ssh="2222"):
         return [erro] + nao_avaliados(CONTROLES_DE_REGRAS, erro, "UFW")
 
     return auditar_ufw_completo(saida, porta_ssh)
+
+
+def auditar_ipv6_ufw():
+    """Lê /etc/default/ufw e avalia o SEC-005."""
+    conteudo, erro = ler_arquivo("/etc/default/ufw", "SEC-005")
+    if erro:
+        return [erro]
+    return [avaliar_ipv6_ufw(conteudo)]
 
 
 def auditar_servico_ssh():
@@ -129,7 +150,7 @@ def auditar_servidor():
     resultados_ssh, porta_ssh = auditar_servico_ssh()
     resultados_firewall = auditar_firewall(porta_ssh)
     resultados_rede = auditar_rede(porta_ssh)
-    return resultados_firewall + resultados_ssh + resultados_rede
+    return resultados_firewall + auditar_ipv6_ufw() + resultados_ssh + resultados_rede
 
 
 def main():
@@ -139,3 +160,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

@@ -32,7 +32,7 @@ SAIDA_SS = (
     'tcp   LISTEN 0      0      *:2222               *:*        users:(("sshd",pid=20,fd=4))\n'
 )
 
-ORDEM = ["SEC-001", "SEC-002", "SEC-003", "SEC-004",
+ORDEM = ["SEC-001", "SEC-002", "SEC-003", "SEC-004", "SEC-005",
          "SEC-101", "SEC-102", "SEC-103", "SEC-104", "SEC-105", "SEC-106", "SEC-107",
          "SEC-201", "SEC-202"]
 
@@ -56,6 +56,12 @@ def falso_run(ufw=None, sshd=None, ss=None):
 
 class TestAuditoriaServidor(unittest.TestCase):
 
+    def setUp(self):
+        # Antes de CADA teste: simula a leitura do /etc/default/ufw da VM
+        leitura = patch("main.ler_arquivo", return_value=("IPV6=no\n", None))
+        leitura.start()
+        self.addCleanup(leitura.stop)   # desfaz o mock ao fim de cada teste
+
     @patch("main.subprocess.run")
     def test_cenario_da_vm(self, mock_run):
         mock_run.side_effect = falso_run(ufw=processo(SAIDA_UFW), sshd=processo(SAIDA_SSHD))
@@ -65,7 +71,7 @@ class TestAuditoriaServidor(unittest.TestCase):
         self.assertEqual([r["controle"] for r in resultados], ORDEM)
         self.assertEqual(
             [r["resultado"] for r in resultados],
-            ["PASSOU", "ATENCAO", "PASSOU", "ATENCAO"] + ["PASSOU"] * 7 + ["PASSOU", "ATENCAO"],
+            ["PASSOU", "ATENCAO", "PASSOU", "ATENCAO", "ATENCAO"] + ["PASSOU"] * 7 + ["PASSOU", "ATENCAO"],
         )
 
     @patch("main.subprocess.run")
@@ -78,7 +84,7 @@ class TestAuditoriaServidor(unittest.TestCase):
 
         resultados = auditar_servidor()
 
-        self.assertEqual(resultados[2]["controle"], "SEC-003")
+        self.assertEqual(resultados[2]["controle"], "SEC-003")  # posição 2 = 3º item
         self.assertEqual(resultados[2]["resultado"], "ATENCAO")
 
     @patch("main.subprocess.run")
@@ -91,9 +97,9 @@ class TestAuditoriaServidor(unittest.TestCase):
         resultados = auditar_servidor()
 
         self.assertEqual([r["controle"] for r in resultados], ORDEM)
-        for resultado in resultados[4:11]:
+        for resultado in resultados[5:12]:
             self.assertEqual(resultado["resultado"], "NAO_AVALIADO")
-        self.assertIn("senha", resultados[4]["motivo"])
+        self.assertIn("senha", resultados[5]["motivo"])
 
     @patch("main.subprocess.run")
     def test_tudo_sem_permissao_nao_quebra(self, mock_run):
@@ -102,8 +108,9 @@ class TestAuditoriaServidor(unittest.TestCase):
 
         resultados = auditar_servidor()
 
-        self.assertEqual(len(resultados), 13)
-        self.assertTrue(all(r["resultado"] == "NAO_AVALIADO" for r in resultados))
+        self.assertEqual(len(resultados), 14)
+        coletados = [r for r in resultados if r["controle"] != "SEC-005"]  # SEC-005 não usa sudo
+        self.assertTrue(all(r["resultado"] == "NAO_AVALIADO" for r in coletados))
 
 
 if __name__ == "__main__":

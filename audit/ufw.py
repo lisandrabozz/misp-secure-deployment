@@ -221,6 +221,32 @@ def avaliar_entrada_aberta(regras, politica_entrada=None):
     )
 
 
+def avaliar_ipv6_ufw(conteudo):
+    """SEC-005: verifica se o UFW também filtra IPv6 (arquivo /etc/default/ufw)."""
+    ipv6 = re.search(r"^\s*IPV6\s*=\s*\"?(yes|no)\"?", conteudo, re.MULTILINE | re.IGNORECASE)
+
+    if not ipv6:
+        return criar_resultado(
+            "SEC-005", "NAO_AVALIADO",
+            motivo="Opção IPV6 não encontrada na configuração do UFW.",
+            evidencia="Linha 'IPV6=' ausente em /etc/default/ufw.",
+        )
+
+    valor = ipv6.group(1).lower()
+    if valor == "yes":
+        return criar_resultado(
+            "SEC-005", "PASSOU",
+            motivo="UFW aplica as regras também em IPv6.",
+            evidencia="IPV6=yes",
+        )
+
+    return criar_resultado(
+        "SEC-005", "ATENCAO",
+        motivo="UFW não filtra IPv6: serviços em IPv6 ficam sem as regras do firewall.",
+        evidencia="IPV6=no",
+    )
+
+
 # ---------------------------------------------------------------
 # 3. ORQUESTRAÇÃO: junta todos os controles do UFW
 # ---------------------------------------------------------------
@@ -260,3 +286,4 @@ if __name__ == "__main__":
     resultados = auditar_ufw_completo(entrada)
 
     print(json.dumps(resultados, indent=4, ensure_ascii=False))
+
