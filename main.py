@@ -22,6 +22,7 @@ from audit.atualizacoes import (
     extrair_atualizacoes,
 )
 from audit.portas import auditar_portas
+from audit.relatorio import gerar_relatorio, salvar_relatorio
 from audit.resultado import criar_resultado
 from audit.ssh import auditar_ssh, extrair_config_sshd, valor
 from audit.ufw import CONTROLES_DE_REGRAS, auditar_ufw_completo, avaliar_ipv6_ufw
@@ -220,7 +221,7 @@ def auditar_atualizacoes():
 
 def auditar_armazenamento():
     """Coleta e analisa disco e montagens (sem sudo). Devolve SEMPRE 4 resultados."""
-    saida_df, _ = executar_com_sudo(["df", "-P", "-k", "-x", "tmpfs", "-x", "devtmpfs"],
+    saida_df, _ = executar_com_sudo(["df", "-P", "-k", "-x", "tmpfs", "-x", "devtmpfs", "-x", "efivarfs"],
                                     "SEC-401", usar_sudo=False)
     particoes = extrair_df(saida_df) if saida_df else {}
 
@@ -240,11 +241,18 @@ def auditar_armazenamento():
 
 
 def main():
-    resultados = auditar_servidor()
-    print(json.dumps(resultados, indent=4, ensure_ascii=False))
+    relatorio = gerar_relatorio(auditar_servidor())
+    caminho = salvar_relatorio(relatorio)
+
+    # Na tela, só o resumo. O detalhe completo fica no arquivo protegido.
+    print(f"Auditoria de {relatorio['hostname']} em {relatorio['data']}")
+    for situacao, quantidade in relatorio["resumo"].items():
+        print(f"  {situacao:<13} {quantidade}")
+    print(f"Relatório salvo em: {caminho} (permissão 600)")
 
 
 if __name__ == "__main__":
     main()
+
 
 
