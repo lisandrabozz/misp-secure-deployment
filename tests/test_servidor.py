@@ -25,21 +25,31 @@ SAIDA_SSHD = (
     "allowusers admin\n"
 )
 
+SAIDA_SS = (
+    "Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n"
+    'tcp   LISTEN 0      0      127.0.0.53:53        0.0.0.0:*  users:(("systemd-resolve",pid=10,fd=15))\n'
+    'tcp   LISTEN 0      0      0.0.0.0:2222         0.0.0.0:*  users:(("sshd",pid=20,fd=3))\n'
+    'tcp   LISTEN 0      0      *:2222               *:*        users:(("sshd",pid=20,fd=4))\n'
+)
+
 ORDEM = ["SEC-001", "SEC-002", "SEC-003", "SEC-004",
-         "SEC-101", "SEC-102", "SEC-103", "SEC-104", "SEC-105", "SEC-106", "SEC-107"]
+         "SEC-101", "SEC-102", "SEC-103", "SEC-104", "SEC-105", "SEC-106", "SEC-107",
+         "SEC-201", "SEC-202"]
 
 
 def processo(stdout="", returncode=0, stderr=""):
     return MagicMock(returncode=returncode, stdout=stdout, stderr=stderr)
 
 
-def falso_run(ufw=None, sshd=None):
+def falso_run(ufw=None, sshd=None, ss=None):
     """Cria um subprocess.run falso que responde conforme o comando pedido."""
     def run(argumentos, **kwargs):
         if "ufw" in argumentos:
             return ufw
         if "sshd" in argumentos:
             return sshd
+        if "ss" in argumentos:
+            return ss if ss is not None else processo(SAIDA_SS)
         raise AssertionError(f"Comando inesperado: {argumentos}")
     return run
 
@@ -55,7 +65,7 @@ class TestAuditoriaServidor(unittest.TestCase):
         self.assertEqual([r["controle"] for r in resultados], ORDEM)
         self.assertEqual(
             [r["resultado"] for r in resultados],
-            ["PASSOU", "ATENCAO", "PASSOU", "ATENCAO"] + ["PASSOU"] * 7,
+            ["PASSOU", "ATENCAO", "PASSOU", "ATENCAO"] + ["PASSOU"] * 7 + ["PASSOU", "ATENCAO"],
         )
 
     @patch("main.subprocess.run")
@@ -81,20 +91,21 @@ class TestAuditoriaServidor(unittest.TestCase):
         resultados = auditar_servidor()
 
         self.assertEqual([r["controle"] for r in resultados], ORDEM)
-        for resultado in resultados[4:]:
+        for resultado in resultados[4:11]:
             self.assertEqual(resultado["resultado"], "NAO_AVALIADO")
         self.assertIn("senha", resultados[4]["motivo"])
 
     @patch("main.subprocess.run")
     def test_tudo_sem_permissao_nao_quebra(self, mock_run):
         negado = processo(returncode=1, stderr="sudo: interactive authentication is required")
-        mock_run.side_effect = falso_run(ufw=negado, sshd=negado)
+        mock_run.side_effect = falso_run(ufw=negado, sshd=negado, ss=negado)
 
         resultados = auditar_servidor()
 
-        self.assertEqual(len(resultados), 11)
+        self.assertEqual(len(resultados), 13)
         self.assertTrue(all(r["resultado"] == "NAO_AVALIADO" for r in resultados))
 
 
 if __name__ == "__main__":
     unittest.main()
+

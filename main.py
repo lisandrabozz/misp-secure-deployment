@@ -2,12 +2,14 @@ import json
 import os
 import subprocess
 
+from audit.portas import auditar_portas
 from audit.resultado import criar_resultado
 from audit.ssh import auditar_ssh, extrair_config_sshd, valor
 from audit.ufw import CONTROLES_DE_REGRAS, auditar_ufw_completo
 
 CONTROLE_UFW = "SEC-001"
 CONTROLE_SSH = "SEC-101"
+CONTROLE_PORTAS = "SEC-201"
 CONTROLES_SSH_RESTANTES = ("SEC-102", "SEC-103", "SEC-104", "SEC-105", "SEC-106", "SEC-107")
 PORTA_SSH_PADRAO = "22"   # porta padrão do OpenSSH, usada se não for possível ler a real
 
@@ -71,6 +73,10 @@ def executar_sshd():
     return executar_com_sudo(["sshd", "-T"], CONTROLE_SSH)
 
 
+def executar_ss():
+    return executar_com_sudo(["ss", "-tulnp"], CONTROLE_PORTAS)
+
+
 def nao_avaliados(controles, erro, modulo):
     """Resultados NAO_AVALIADO para os controles que dependiam de uma coleta que falhou."""
     return [
@@ -108,11 +114,22 @@ def auditar_servico_ssh():
     return auditar_ssh(config), porta
 
 
+def auditar_rede(porta_ssh):
+    """Coleta e analisa as portas em escuta. Devolve SEMPRE uma lista com 2 resultados."""
+    saida, erro = executar_ss()
+
+    if erro:
+        return [erro] + nao_avaliados(("SEC-202",), erro, "ss")
+
+    return auditar_portas(saida, permitidas=(porta_ssh,))
+
+
 def auditar_servidor():
-    """Executa todas as auditorias. O SSH vem primeiro porque informa a porta ao firewall."""
+    """Executa todas as auditorias. O SSH vem primeiro porque informa a porta aos outros."""
     resultados_ssh, porta_ssh = auditar_servico_ssh()
     resultados_firewall = auditar_firewall(porta_ssh)
-    return resultados_firewall + resultados_ssh
+    resultados_rede = auditar_rede(porta_ssh)
+    return resultados_firewall + resultados_ssh + resultados_rede
 
 
 def main():
