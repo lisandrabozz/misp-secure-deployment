@@ -1,0 +1,100 @@
+import unittest
+from unittest.mock import patch, MagicMock
+
+from main import auditar_servidor
+
+SAIDA_UFW = (
+    "Status: active\n"
+    "Default: allow (incoming), allow (outgoing), disabled (routed)\n"
+    "\n"
+    "To                         Action      From\n"
+    "--                         ------      ----\n"
+    "2222/tcp                   LIMIT IN    Anywhere\n"
+)
+
+SAIDA_SSHD = (
+    "port 2222\n"
+    "permitrootlogin no\n"
+    "passwordauthentication no\n"
+    "kbdinteractiveauthentication no\n"
+    "permitemptypasswords no\n"
+    "maxauthtries 4\n"
+    "logingracetime 60\n"
+    "x11forwarding no\n"
+    "allowtcpforwarding no\n"
+    "allowusers admin\n"
+)
+
+ORDEM = ["SEC-001", "SEC-002", "SEC-003", "SEC-004",
+         "SEC-101", "SEC-102", "SEC-103", "SEC-104", "SEC-105", "SEC-106", "SEC-107"]
+
+
+def processo(stdout="", returncode=0, stderr=""):
+    return MagicMock(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+def falso_run(ufw=None, sshd=None):
+    """Cria um subprocess.run falso que responde conforme o comando pedido."""
+    def run(argumentos, **kwargs):
+        if "ufw" in argumentos:
+            return ufw
+        if "sshd" in argumentos:
+            return sshd
+        raise AssertionError(f"Comando inesperado: {argumentos}")
+    return run
+
+
+class TestAuditoriaServidor(unittest.TestCase):
+
+    @patch("main.subprocess.run")
+    def test_cenario_da_vm(self, mock_run):
+        mock_run.side_effect = falso_run(ufw=processo(SAIDA_UFW), sshd=processo(SAIDA_SSHD))
+
+        resultados = auditar_servidor()
+
+        self.assertEqual([r["controle"] for r in resultados], ORDEM)
+        self.assertEqual(
+            [r["resultado"] for r in resultados],
+            ["PASSOU", "ATENCAO", "PASSOU", "ATENCAO"] + ["PASSOU"] * 7,
+        )
+
+    @patch("main.subprocess.run")
+    def test_porta_real_do_ssh_chega_ao_firewall(self, mock_run):
+        # SSH na porta 2200, mas o LIMIT do UFW está na 2222 → SEC-003 deve dar ATENÇÃO
+        mock_run.side_effect = falso_run(
+            ufw=processo(SAIDA_UFW),
+            sshd=processo(SAIDA_SSHD.replace("port 2222", "port 2200")),
+        )
+
+        resultados = auditar_servidor()
+
+        self.assertEqual(resultados[2]["controle"], "SEC-003")
+        self.assertEqual(resultados[2]["resultado"], "ATENCAO")
+
+    @patch("main.subprocess.run")
+    def test_sshd_sem_permissao(self, mock_run):
+        mock_run.side_effect = falso_run(
+            ufw=processo(SAIDA_UFW),
+            sshd=processo(returncode=1, stderr="sudo: a password is required"),
+        )
+
+        resultados = auditar_servidor()
+
+        self.assertEqual([r["controle"] for r in resultados], ORDEM)
+        for resultado in resultados[4:]:
+            self.assertEqual(resultado["resultado"], "NAO_AVALIADO")
+        self.assertIn("senha", resultados[4]["motivo"])
+
+    @patch("main.subprocess.run")
+    def test_tudo_sem_permissao_nao_quebra(self, mock_run):
+        negado = processo(returncode=1, stderr="sudo: interactive authentication is required")
+        mock_run.side_effect = falso_run(ufw=negado, sshd=negado)
+
+        resultados = auditar_servidor()
+
+        self.assertEqual(len(resultados), 11)
+        self.assertTrue(all(r["resultado"] == "NAO_AVALIADO" for r in resultados))
+
+
+if __name__ == "__main__":
+    unittest.main()

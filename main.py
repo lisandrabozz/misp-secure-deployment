@@ -3,25 +3,30 @@ import os
 import subprocess
 
 from audit.resultado import criar_resultado
+from audit.ssh import auditar_ssh, extrair_config_sshd, valor
 from audit.ufw import CONTROLES_DE_REGRAS, auditar_ufw_completo
 
 CONTROLE_UFW = "SEC-001"
+CONTROLE_SSH = "SEC-101"
+CONTROLES_SSH_RESTANTES = ("SEC-102", "SEC-103", "SEC-104", "SEC-105", "SEC-106", "SEC-107")
+PORTA_SSH_PADRAO = "22"   # porta padrão do OpenSSH, usada se não for possível ler a real
 
 
 # ---------------------------------------------------------------
-# 1. COLETA: só executa o comando e devolve o texto ou o erro
+# 1. COLETA: só executa comandos e devolve o texto ou o erro
 # ---------------------------------------------------------------
 
-def executar_ufw():
-    """Executa 'ufw status verbose'.
+def executar_com_sudo(comando, controle):
+    """Executa um comando com 'sudo -n' (sem pedir senha).
 
     Devolve uma tupla (saida, erro):
       - deu certo  → (texto da saída, None)
       - deu errado → (None, resultado NAO_AVALIADO explicando a causa)
     """
+    nome = comando[0]
     try:
         processo = subprocess.run(
-            ["sudo", "-n", "ufw", "status", "verbose"],
+            ["sudo", "-n", *comando],
             capture_output=True,   # guarda o que o comando imprimir
             text=True,             # devolve texto (str), não bytes
             timeout=10,            # desiste após 10 segundos
@@ -30,27 +35,27 @@ def executar_ufw():
         )
     except FileNotFoundError:
         return None, criar_resultado(
-            CONTROLE_UFW, "NAO_AVALIADO",
+            controle, "NAO_AVALIADO",
             motivo="Comando necessário não encontrado.",
             evidencia="O programa 'sudo' não foi encontrado no sistema.",
         )
     except subprocess.TimeoutExpired:
         return None, criar_resultado(
-            CONTROLE_UFW, "NAO_AVALIADO",
+            controle, "NAO_AVALIADO",
             motivo="Tempo limite excedido.",
-            evidencia="O comando não respondeu em 10 segundos.",
+            evidencia=f"O comando '{nome}' não respondeu em 10 segundos.",
         )
 
     if processo.returncode != 0:
         erro = processo.stderr.strip()
 
         if "password is required" in erro or "interactive authentication" in erro:
-            motivo = "O sudo exige senha para consultar o UFW."
+            motivo = f"O sudo exige senha para executar '{nome}'."
         else:
-            motivo = "Não foi possível consultar o UFW."
+            motivo = f"Não foi possível executar '{nome}'."
 
         return None, criar_resultado(
-            CONTROLE_UFW, "NAO_AVALIADO",
+            controle, "NAO_AVALIADO",
             motivo=motivo,
             evidencia=erro[:200],
         )
@@ -58,8 +63,26 @@ def executar_ufw():
     return processo.stdout, None
 
 
+def executar_ufw():
+    return executar_com_sudo(["ufw", "status", "verbose"], CONTROLE_UFW)
+
+
+def executar_sshd():
+    return executar_com_sudo(["sshd", "-T"], CONTROLE_SSH)
+
+
+def nao_avaliados(controles, erro, modulo):
+    """Resultados NAO_AVALIADO para os controles que dependiam de uma coleta que falhou."""
+    return [
+        criar_resultado(controle, "NAO_AVALIADO",
+                        motivo=f"Coleta do {modulo} falhou: controle não avaliado.",
+                        evidencia=erro["motivo"])
+        for controle in controles
+    ]
+
+
 # ---------------------------------------------------------------
-# 2. ORQUESTRAÇÃO: junta coleta e análise, sempre devolve uma lista
+# 2. ORQUESTRAÇÃO: junta coleta e análise, sempre devolve listas
 # ---------------------------------------------------------------
 
 def auditar_firewall(porta_ssh="2222"):
@@ -67,19 +90,33 @@ def auditar_firewall(porta_ssh="2222"):
     saida, erro = executar_ufw()
 
     if erro:
-        nao_avaliados = [
-            criar_resultado(controle, "NAO_AVALIADO",
-                            motivo="Coleta do UFW falhou: regras não avaliadas.",
-                            evidencia=erro["motivo"])
-            for controle in CONTROLES_DE_REGRAS
-        ]
-        return [erro] + nao_avaliados
+        return [erro] + nao_avaliados(CONTROLES_DE_REGRAS, erro, "UFW")
 
     return auditar_ufw_completo(saida, porta_ssh)
 
 
+def auditar_servico_ssh():
+    """Coleta e analisa o SSH. Devolve (lista com 7 resultados, porta do SSH)."""
+    saida, erro = executar_sshd()
+
+    if erro:
+        resultados = [erro] + nao_avaliados(CONTROLES_SSH_RESTANTES, erro, "SSH")
+        return resultados, PORTA_SSH_PADRAO
+
+    config = extrair_config_sshd(saida)
+    porta = valor(config, "port") or PORTA_SSH_PADRAO
+    return auditar_ssh(config), porta
+
+
+def auditar_servidor():
+    """Executa todas as auditorias. O SSH vem primeiro porque informa a porta ao firewall."""
+    resultados_ssh, porta_ssh = auditar_servico_ssh()
+    resultados_firewall = auditar_firewall(porta_ssh)
+    return resultados_firewall + resultados_ssh
+
+
 def main():
-    resultados = auditar_firewall()
+    resultados = auditar_servidor()
     print(json.dumps(resultados, indent=4, ensure_ascii=False))
 
 
