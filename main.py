@@ -1,7 +1,17 @@
+import glob
 import json
 import os
 import subprocess
+import time
+from datetime import datetime
 
+from audit.atualizacoes import (
+    avaliar_atualizacao_automatica,
+    avaliar_atualizacoes_seguranca,
+    avaliar_idade_lista,
+    avaliar_reinicio,
+    extrair_atualizacoes,
+)
 from audit.portas import auditar_portas
 from audit.resultado import criar_resultado
 from audit.ssh import auditar_ssh, extrair_config_sshd, valor
@@ -18,8 +28,8 @@ PORTA_SSH_PADRAO = "22"   # porta padrão do OpenSSH, usada se não for possíve
 # 1. COLETA: só executa comandos e devolve o texto ou o erro
 # ---------------------------------------------------------------
 
-def executar_com_sudo(comando, controle):
-    """Executa um comando com 'sudo -n' (sem pedir senha).
+def executar_com_sudo(comando, controle, usar_sudo=True):
+    """Executa um comando, por padrão com 'sudo -n' (sem pedir senha).
 
     Devolve uma tupla (saida, erro):
       - deu certo  → (texto da saída, None)
@@ -28,7 +38,7 @@ def executar_com_sudo(comando, controle):
     nome = comando[0]
     try:
         processo = subprocess.run(
-            ["sudo", "-n", *comando],
+            ["sudo", "-n", *comando] if usar_sudo else comando,
             capture_output=True,   # guarda o que o comando imprimir
             text=True,             # devolve texto (str), não bytes
             timeout=10,            # desiste após 10 segundos
@@ -39,7 +49,7 @@ def executar_com_sudo(comando, controle):
         return None, criar_resultado(
             controle, "NAO_AVALIADO",
             motivo="Comando necessário não encontrado.",
-            evidencia="O programa 'sudo' não foi encontrado no sistema.",
+            evidencia=f"O programa '{'sudo' if usar_sudo else nome}' não foi encontrado no sistema.",
         )
     except subprocess.TimeoutExpired:
         return None, criar_resultado(
@@ -75,6 +85,32 @@ def executar_sshd():
 
 def executar_ss():
     return executar_com_sudo(["ss", "-tulnp"], CONTROLE_PORTAS)
+
+
+def executar_apt_list():
+    # Não precisa de sudo: só lê a lista de pacotes já baixada.
+    return executar_com_sudo(["apt", "list", "--upgradable"], "SEC-301", usar_sudo=False)
+
+
+def verificar_reinicio():
+    """Devolve (True/False, data) ou (None, None) se não for possível verificar."""
+    caminho = "/var/run/reboot-required"
+    try:
+        if not os.path.exists(caminho):
+            return False, None
+        data = datetime.fromtimestamp(os.path.getmtime(caminho)).strftime("%Y-%m-%d")
+        return True, data
+    except OSError:
+        return None, None
+
+
+def idade_lista_pacotes():
+    """Dias desde a última atualização da lista de pacotes, ou None."""
+    arquivos = glob.glob("/var/lib/apt/lists/*InRelease")
+    if not arquivos:
+        return None
+    mais_recente = max(os.path.getmtime(arquivo) for arquivo in arquivos)
+    return int((time.time() - mais_recente) // 86400)   # 86400 segundos = 1 dia
 
 
 def ler_arquivo(caminho, controle):
@@ -150,7 +186,27 @@ def auditar_servidor():
     resultados_ssh, porta_ssh = auditar_servico_ssh()
     resultados_firewall = auditar_firewall(porta_ssh)
     resultados_rede = auditar_rede(porta_ssh)
-    return resultados_firewall + auditar_ipv6_ufw() + resultados_ssh + resultados_rede
+    return (resultados_firewall + auditar_ipv6_ufw() + resultados_ssh
+            + resultados_rede + auditar_atualizacoes())
+
+
+def auditar_atualizacoes():
+    """Coleta e analisa atualizações. Devolve SEMPRE uma lista com 4 resultados."""
+    saida, erro = executar_apt_list()
+    if erro:
+        resultado_301 = erro
+    else:
+        resultado_301 = avaliar_atualizacoes_seguranca(extrair_atualizacoes(saida))
+
+    pendente, desde = verificar_reinicio()
+    conteudo_auto, _ = ler_arquivo("/etc/apt/apt.conf.d/20auto-upgrades", "SEC-303")
+
+    return [
+        resultado_301,
+        avaliar_reinicio(pendente, desde),
+        avaliar_atualizacao_automatica(conteudo_auto),
+        avaliar_idade_lista(idade_lista_pacotes()),
+    ]
 
 
 def main():

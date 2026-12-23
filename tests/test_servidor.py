@@ -34,20 +34,41 @@ SAIDA_SS = (
 
 ORDEM = ["SEC-001", "SEC-002", "SEC-003", "SEC-004", "SEC-005",
          "SEC-101", "SEC-102", "SEC-103", "SEC-104", "SEC-105", "SEC-106", "SEC-107",
-         "SEC-201", "SEC-202"]
+         "SEC-201", "SEC-202",
+         "SEC-301", "SEC-302", "SEC-303", "SEC-304"]
+
+SAIDA_APT = (
+    "Listing...\n"
+    "gnupg/noble-updates 2.4.4-2ubuntu17.7 all [upgradable from: 2.4.4-2ubuntu17.6]\n"
+    "liberror-perl/noble-updates,noble-security 0.17029-2ubuntu0.1 all [upgradable from: 0.17029-2]\n"
+)
+
+ARQUIVOS = {
+    "/etc/default/ufw": "IPV6=no\n",
+    "/etc/apt/apt.conf.d/20auto-upgrades": (
+        'APT::Periodic::Update-Package-Lists "1";\n'
+        'APT::Periodic::Unattended-Upgrade "1";\n'
+    ),
+}
+
+
+def ler_arquivo_falso(caminho, controle):
+    return ARQUIVOS[caminho], None
 
 
 def processo(stdout="", returncode=0, stderr=""):
     return MagicMock(returncode=returncode, stdout=stdout, stderr=stderr)
 
 
-def falso_run(ufw=None, sshd=None, ss=None):
+def falso_run(ufw=None, sshd=None, ss=None, apt=None):
     """Cria um subprocess.run falso que responde conforme o comando pedido."""
     def run(argumentos, **kwargs):
         if "ufw" in argumentos:
             return ufw
         if "sshd" in argumentos:
             return sshd
+        if "apt" in argumentos:
+            return apt if apt is not None else processo(SAIDA_APT)
         if "ss" in argumentos:
             return ss if ss is not None else processo(SAIDA_SS)
         raise AssertionError(f"Comando inesperado: {argumentos}")
@@ -57,10 +78,15 @@ def falso_run(ufw=None, sshd=None, ss=None):
 class TestAuditoriaServidor(unittest.TestCase):
 
     def setUp(self):
-        # Antes de CADA teste: simula a leitura do /etc/default/ufw da VM
-        leitura = patch("main.ler_arquivo", return_value=("IPV6=no\n", None))
-        leitura.start()
-        self.addCleanup(leitura.stop)   # desfaz o mock ao fim de cada teste
+        # Antes de CADA teste: simula os arquivos e verificações da VM
+        simulacoes = [
+            patch("main.ler_arquivo", side_effect=ler_arquivo_falso),
+            patch("main.verificar_reinicio", return_value=(True, "2026-12-09")),
+            patch("main.idade_lista_pacotes", return_value=1),
+        ]
+        for simulacao in simulacoes:
+            simulacao.start()
+            self.addCleanup(simulacao.stop)   # desfaz o mock ao fim de cada teste
 
     @patch("main.subprocess.run")
     def test_cenario_da_vm(self, mock_run):
@@ -71,7 +97,8 @@ class TestAuditoriaServidor(unittest.TestCase):
         self.assertEqual([r["controle"] for r in resultados], ORDEM)
         self.assertEqual(
             [r["resultado"] for r in resultados],
-            ["PASSOU", "ATENCAO", "PASSOU", "ATENCAO", "ATENCAO"] + ["PASSOU"] * 7 + ["PASSOU", "ATENCAO"],
+            ["PASSOU", "ATENCAO", "PASSOU", "ATENCAO", "ATENCAO"] + ["PASSOU"] * 7 + ["PASSOU", "ATENCAO"]
+            + ["ATENCAO", "ATENCAO", "PASSOU", "PASSOU"],
         )
 
     @patch("main.subprocess.run")
@@ -108,11 +135,12 @@ class TestAuditoriaServidor(unittest.TestCase):
 
         resultados = auditar_servidor()
 
-        self.assertEqual(len(resultados), 14)
-        coletados = [r for r in resultados if r["controle"] != "SEC-005"]  # SEC-005 não usa sudo
+        self.assertEqual(len(resultados), 18)
+        coletados = [r for r in resultados if r["controle"] < "SEC-300" and r["controle"] != "SEC-005"]
         self.assertTrue(all(r["resultado"] == "NAO_AVALIADO" for r in coletados))
 
 
 if __name__ == "__main__":
     unittest.main()
+
 
